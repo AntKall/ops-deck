@@ -163,3 +163,38 @@ test('the band shows the total time worked this session', async ($, on) => {
   expect((await ui.find({ type: 'Text', text: /^Σ / }))?.text).toBe('Σ 1:02:05')
   await ui.unmount()
 })
+
+test('the API cost keeps rising when a resumed session counts again from less', async ($, on) => {
+  on('clock.now', () => ({ value: 1794700000000 }))
+  // This session showed $74.25 before the app restarted; the app now counts $61.54.
+  const saved: Record<string, unknown> = { sessionCosts: { abc: { shown: 74.25, raw: 74.25, at: 1 } } }
+  on('store.get', (_$, e) => ({ value: saved[e.key] }))
+  on('store.set', (_$, e) => {
+    saved[e.key] = e.value
+    return { value: undefined }
+  })
+  on('session.id', () => ({ value: 'abc' }))
+  const raw = 61.54
+  on('session.usage', () => ({ value: { startedAt: 0, context: { percent: 10, tokens: 1, window: 10 }, rateLimits: [], cost: { usd: raw } } }))
+  on('mcp.call', () => {
+    throw new Error('no plan card here')
+  })
+  on('command.register', () => ({ value: { command: 'x' } }))
+  on('theme.set', () => ({ value: { isDrawn: true, requestId: 'test' } }))
+  on('ui.open', () => ({ value: { isPlaced: true } }))
+  on('session.start', (_, e) => ({ cwd: e.cwd }))
+  await $.session.start({ cwd: '/', surface: 'desktop', isInteractive: true })
+
+  const costText = async () => {
+    for (let i = 0; i < 50; i += 1) {
+      const ui = await $.ui.mount(BAND)
+      const found = await ui.find({ type: 'Text', text: /^API≈\$\d/ })
+      await ui.unmount()
+      if (found !== undefined) return found.text
+    }
+    return undefined
+  }
+  // Carries on from $74.25 instead of dropping to $61.54.
+  expect(await costText()).toBe('API≈$74.25')
+  expect((saved.sessionCosts as Record<string, { shown: number }>).abc?.shown).toBe(74.25)
+})

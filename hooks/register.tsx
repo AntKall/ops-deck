@@ -1433,30 +1433,82 @@ const pct = (value: number | null | undefined) => (value === null || value === u
 // The usage bars: this many characters wide, the used part rounded to whole characters.
 const USAGE_CELLS = 14
 const usedCells = (percent: number, cells = USAGE_CELLS) => Math.max(0, Math.min(cells, Math.round((percent / 100) * cells)))
-// Fable's weekly window from the app's plan card: the desktop app's own session tool
-// (ccd_session_mgmt get_usage) lists every plan window, "Weekly · Fable" among them.
-// Asked at most once a minute; null where the plan has no Fable window or the app can't say.
+// The session's API cost, rising for the whole life of the session. The app counts /cost
+// from when the session's process started, so a restart or resume drops it (66.77 → 61.54
+// was seen). The mod keeps, per session id, the figure it last showed and the app's figure
+// behind it (store key `sessionCosts`); when the app's figure drops, the shown one carries
+// on from where it was and rises with the app's from there. Never counts anything twice.
+type CostMark = { shown: number; raw: number; at: number }
+let costBase: number | undefined
+let costRawLast = 0
+let costSaved = -1
+const sessionCost = async ($: Engine, raw: number | null): Promise<number | null> => {
+  if (raw === null) return null
+  const id = await $.session.id().catch(() => '')
+  if (costBase === undefined) {
+    // First reading in this process: carry on from what this session showed before.
+    const marks = ((await $.store.get('sessionCosts').catch(() => undefined)) ?? {}) as Record<string, CostMark>
+    const before = id === '' ? undefined : marks[id]
+    costBase = before === undefined ? 0 : before.shown - Math.min(raw, before.raw)
+  } else if (raw < costRawLast) {
+    // The app's count restarted under a running mod: carry on from the last shown figure.
+    costBase += costRawLast - raw
+  }
+  costRawLast = raw
+  const shown = Math.max(raw, costBase + raw)
+  if (id !== '' && shown !== costSaved) {
+    costSaved = shown
+    const now = await $.clock.now()
+    const marks = ((await $.store.get('sessionCosts').catch(() => undefined)) ?? {}) as Record<string, CostMark>
+    marks[id] = { shown, raw, at: now }
+    // Only the 40 sessions seen last are kept.
+    const kept = Object.fromEntries(
+      Object.entries(marks)
+        .sort((a, b) => b[1].at - a[1].at)
+        .slice(0, 40),
+    )
+    await $.store.set('sessionCosts', kept).catch(() => undefined)
+  }
+  return shown
+}
+
+// The plan's windows from the app's plan card: the desktop app's own session tool
+// (ccd_session_mgmt get_usage) lists every one the usage card shows, whatever model the
+// session runs: "5-hour limit", "Weekly · all models", "Weekly · Fable". Fable's comes
+// only from here (replies don't carry it); 5H and WK fill in until a reply brings them.
+// Asked once a minute, or after 10 s when a read failed; a failed or unavailable read
+// keeps the last figures, so the band doesn't lose them for a moment.
 type PlanWindow = { used: number; resets: string | null }
-let planFableAt = -Infinity
-let planFableLast: PlanWindow | null = null
+type PlanCard = { fiveHour: PlanWindow | null; week: PlanWindow | null; fable: PlanWindow | null }
+let planAt = -Infinity
+let planOk = false
+let planLast: PlanCard = { fiveHour: null, week: null, fable: null }
 let planFableNote = 'not asked yet'
-const planFable = async ($: Engine): Promise<PlanWindow | null> => {
+const planCard = async ($: Engine): Promise<PlanCard> => {
   const now = await $.clock.now()
-  if (now - planFableAt < 60000) return planFableLast
-  planFableAt = now
+  if (now - planAt < (planOk ? 60000 : 10000)) return planLast
+  planAt = now
   try {
     const result = await $.mcp.call('ccd_session_mgmt', 'get_usage', {})
     const text = result.content.map(block => ('text' in block && typeof block.text === 'string' ? block.text : '')).join('')
     const body = (result.structuredContent ?? JSON.parse(text)) as {
       plan?: { status?: string; windows?: { label?: string; percentUsed?: number; resetsAt?: string }[] }
     }
-    const window = body.plan?.windows?.find(w => /fable/i.test(w.label ?? ''))
-    planFableLast = window !== undefined && typeof window.percentUsed === 'number' ? { used: window.percentUsed, resets: window.resetsAt ?? null } : null
-    planFableNote = `plan ${body.plan?.status ?? '?'}: ${(body.plan?.windows ?? []).map(w => `${w.label}=${w.percentUsed}`).join(', ')}`
+    const windows = body.plan?.windows ?? []
+    planFableNote = `plan ${body.plan?.status ?? '?'}: ${windows.map(w => `${w.label}=${w.percentUsed}`).join(', ')}`
+    planOk = body.plan?.status === 'ok'
+    if (planOk) {
+      const pick = (pattern: RegExp): PlanWindow | null => {
+        const w = windows.find(one => pattern.test(one.label ?? ''))
+        return w !== undefined && typeof w.percentUsed === 'number' ? { used: w.percentUsed, resets: w.resetsAt ?? null } : null
+      }
+      planLast = { fiveHour: pick(/5.?hour/i), week: pick(/all models/i), fable: pick(/fable/i) }
+    }
   } catch (error) {
+    planOk = false
     planFableNote = `failed: ${String(error)}`
   }
-  return planFableLast
+  return planLast
 }
 // Plan windows and context: amber from 70% used, red from 90%.
 const tone = (value: number | null | undefined) =>
@@ -2324,23 +2376,23 @@ const refresh = async ($: Engine) => {
     const usage = await $.session.usage().catch(() => undefined)
     const folder = await $.session.root().catch(() => null)
     const limit = (kind: string) => usage?.rateLimits.find(l => l.kind === kind)
-    // Fable's own weekly window. The replies' limit windows don't carry it, so it comes
-    // from the app's plan card (planFable); a reply window naming it is taken too.
+    // The plan windows: a reply's own reading first, else the app's plan card, which has
+    // Fable's weekly window whatever model the session runs (see planCard).
     const fromReply = limit('seven_day_overage_included') ?? usage?.rateLimits.find(l => /fable/i.test(l.kind))
-    const fromPlan = fromReply === undefined ? await planFable($) : null
+    const plan = await planCard($)
     const next: Readout = {
       model,
-      fable: fromReply?.percentUsed ?? fromPlan?.used ?? null,
-      fableResets: fromReply?.resetsAt ?? fromPlan?.resets ?? null,
-      fiveHour: limit('five_hour')?.percentUsed ?? null,
-      week: limit('seven_day')?.percentUsed ?? null,
-      fiveHourResets: limit('five_hour')?.resetsAt ?? null,
-      weekResets: limit('seven_day')?.resetsAt ?? null,
+      fable: fromReply?.percentUsed ?? plan.fable?.used ?? null,
+      fableResets: fromReply?.resetsAt ?? plan.fable?.resets ?? null,
+      fiveHour: limit('five_hour')?.percentUsed ?? plan.fiveHour?.used ?? null,
+      week: limit('seven_day')?.percentUsed ?? plan.week?.used ?? null,
+      fiveHourResets: limit('five_hour')?.resetsAt ?? plan.fiveHour?.resets ?? null,
+      weekResets: limit('seven_day')?.resetsAt ?? plan.week?.resets ?? null,
       contextPercent: usage?.context.percent ?? null,
       contextTokens: usage?.context.tokens ?? null,
       contextWindow: usage?.context.window ?? null,
       folder,
-      usd: usage?.cost?.usd ?? null,
+      usd: await sessionCost($, usage?.cost?.usd ?? null),
       tools,
       seconds: lastSeconds,
     }
@@ -2698,7 +2750,7 @@ const revealFile = async ($: Engine, path: string, how: 'select' | 'open' = 'sel
 }
 
 // The version shown in the dashboard; build.ps1 checks it matches .claude-plugin/plugin.json.
-const VERSION = '1.3.0'
+const VERSION = '1.3.1'
 // Where the project lives on GitHub (shown in the help's credits).
 const REPO_URL = 'https://github.com/leoplusma/ops-deck'
 
