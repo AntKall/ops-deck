@@ -44,6 +44,25 @@ const { theme: paperTheme, problems: paperProblems } = makeColors({
   },
 })
 
+// Paper in gray, for the gray chip scene: the same inks on cool light gray surfaces.
+const { theme: grayTheme, problems: grayProblems } = makeColors({
+  label: 'HUD gray',
+  only: 'light',
+  roles: { accent: '#0e7490', danger: '#b4233c', success: '#15803d', warning: '#b45309', pro: '#6d28d9' },
+  light: {
+    gray: {
+      anchors: {
+        'surface-0': '#e6e8eb',
+        'surface-1': '#eceef1',
+        'surface-2': '#f4f5f7',
+        'text-primary': '#1f2a44',
+        'text-secondary': '#3d4a66',
+        'text-muted': '#646b75',
+      },
+    },
+  },
+})
+
 const isThinking = atom({ plugin: 'ops-deck', key: 'isThinking' } as const, false)
 const readout = atom({ plugin: 'ops-deck', key: 'readout' } as const, null as Readout | null)
 const alert = atom({ plugin: 'ops-deck', key: 'alert' } as const, null as Alert)
@@ -1344,6 +1363,168 @@ ${flash}
 // Dna helix rests on its bare paper, without the helix.
 const REST_DNA_HELIX = dnaHelixScene('rest')
 
+// Scene "gray chip": a soft light gray ground, flat and still, bare under the chat and
+// everything to its right, with a processor chip and faint traces at the left of the chat (a little further out than dna helix
+// stands, clear of the words at the wide setting too). The board and the chip are always there, at rest too.
+// Working: current runs along the chip's feed traces into its pins, from above, below and
+// the left (never from the right, which is toward the words), and the die glows; the
+// current is in the activity colour. Idle: the current fades out. Alert: it turns red and
+// runs twice as fast.
+const GC_GROUND = '#f2f3f5'
+const GC_X = 305
+const GC_Y = 500
+const GC_HALF = 42
+const GC_PIN = 10
+const GC_GAP = 11
+type GcPoint = readonly [number, number]
+const gcPath = (points: readonly GcPoint[]) => points.map(([x, y], i) => `${i === 0 ? 'M' : 'L'}${x} ${y}`).join('')
+// The seven pins on a side, counted from the middle one (0) outward.
+const GC_PINS = [-3, -2, -1, 0, 1, 2, 3]
+// A feed trace, from its far end to the pin's tip, as seen on the top side: straight in,
+// a diagonal toward the chip (the outer pins turn first, so no two cross), straight in.
+// `place` turns it to the side it is on.
+const gcFeed = (k: number, place: (along: number, away: number) => GcPoint) => {
+  const out = Math.abs(k)
+  const tip = GC_HALF + GC_PIN
+  const turn = tip + 18 + (3 - out) * 10
+  return gcPath([
+    place(k * (GC_GAP + 8), 380),
+    place(k * (GC_GAP + 8), turn + out * 8),
+    place(k * GC_GAP, turn),
+    place(k * GC_GAP, tip),
+  ])
+}
+const GC_FEEDS: readonly string[] = [
+  ...GC_PINS.map(k => gcFeed(k, (along, away) => [GC_X + along, GC_Y - away])),
+  ...GC_PINS.map(k => gcFeed(k, (along, away) => [GC_X + along, GC_Y + away])),
+  ...GC_PINS.map(k => gcFeed(k, (along, away) => [GC_X - away, GC_Y + along])),
+]
+// The chip itself: pins on all four sides, the body, the die and the corner mark.
+const GC_CHIP = (() => {
+  const edge = GC_HALF
+  const pins = GC_PINS.map(k => {
+    const at = k * GC_GAP - 2.5
+    return (
+      `<rect class="pin" x="${GC_X + at}" y="${GC_Y - edge - GC_PIN}" width="5" height="${GC_PIN}"/>` +
+      `<rect class="pin" x="${GC_X + at}" y="${GC_Y + edge}" width="5" height="${GC_PIN}"/>` +
+      `<rect class="pin" x="${GC_X - edge - GC_PIN}" y="${GC_Y + at}" width="${GC_PIN}" height="5"/>` +
+      `<rect class="pin" x="${GC_X + edge}" y="${GC_Y + at}" width="${GC_PIN}" height="5"/>`
+    )
+  }).join('')
+  return `${pins}<rect class="body" x="${GC_X - edge}" y="${GC_Y - edge}" width="${edge * 2}" height="${edge * 2}" rx="7"/><rect class="die" x="${GC_X - 22}" y="${GC_Y - 22}" width="44" height="44" rx="3"/><circle class="pin" cx="${GC_X - edge + 10}" cy="${GC_Y - edge + 10}" r="2.5"/>`
+})()
+// The rest of the board: traces on a 20 grid, each a run, a diagonal and a run, with a
+// pad at both ends. Picked by a fixed sequence, so the board is the same every time. A
+// trace that would touch one already laid, or the chip and its feeds, is left out.
+const GC_BOARD = (() => {
+  let seed = 20261207
+  const pick = (n: number) => {
+    seed = (seed * 1664525 + 1013904223) >>> 0
+    return Math.floor((seed / 4294967296) * n)
+  }
+  const taken = new Set<string>()
+  // Kept clear: everything from the chip's right feeds on (the chat and all to its right
+  // stay bare), the chip with its upright feeds, and the band its left feeds run in.
+  const kept = (x: number, y: number) =>
+    x > GC_X - 72 || (y >= GC_Y - 72 && y <= GC_Y + 72)
+  const laid: string[] = []
+  for (let n = 0; n < 1400 && laid.length < 170; n += 1) {
+    const sx = pick(2) === 0 ? 1 : -1
+    const sy = pick(2) === 0 ? 1 : -1
+    const first = (2 + pick(7)) * 20
+    const slant = (1 + pick(3)) * 20
+    const last = (2 + pick(7)) * 20
+    const x0 = pick(13) * 20
+    const y0 = pick(51) * 20
+    const isFlat = pick(2) === 0
+    const isBent = pick(2) === 0
+    const x1 = isFlat ? x0 + sx * first : x0
+    const y1 = isFlat ? y0 : y0 + sy * first
+    const x2 = x1 + sx * slant
+    const y2 = y1 + sy * slant
+    const isLastFlat = isFlat !== isBent
+    const x3 = isLastFlat ? x2 + sx * last : x2
+    const y3 = isLastFlat ? y2 : y2 + sy * last
+    const corners: readonly GcPoint[] = [[x0, y0], [x1, y1], [x2, y2], [x3, y3]]
+    // Every 10 along the trace: where two traces could meet.
+    const spots: string[] = []
+    let isClear = true
+    for (let i = 0; i < 3 && isClear; i += 1) {
+      const [ax, ay] = corners[i] as GcPoint
+      const [bx, by] = corners[i + 1] as GcPoint
+      const steps = Math.max(Math.abs(bx - ax), Math.abs(by - ay)) / 10
+      for (let s = 0; s <= steps; s += 1) {
+        const x = ax + ((bx - ax) * s) / steps
+        const y = ay + ((by - ay) * s) / steps
+        const spot = `${x},${y}`
+        if (kept(x, y) || taken.has(spot)) {
+          isClear = false
+          break
+        }
+        spots.push(spot)
+      }
+    }
+    if (!isClear) continue
+    for (const spot of spots) taken.add(spot)
+    laid.push(
+      `<path class="tr" d="${gcPath(corners)}"/><circle class="pad" cx="${x0}" cy="${y0}" r="3"/><circle class="pad" cx="${x3}" cy="${y3}" r="3"/>`,
+    )
+  }
+  return laid.join('')
+})()
+const GC_STILL = `${GC_BOARD}${GC_FEEDS.map(d => `<path class="feed" d="${d}"/>`).join('')}${GC_CHIP}`
+
+const grayChipScene = (mode: Mode, act: Activity) => {
+  const red = mode === 'alert'
+  const ink = red ? '#c0392b' : ACTIVITY_INK[act]
+  // How long the current takes along a feed, in seconds.
+  const run = red ? 1.2 : 2.4
+  const flash = red ? '<rect class="flash" width="1600" height="1000" fill="url(#gcr)"/>' : ''
+  // The feeds do not pulse together: each is a third of the way behind the one before.
+  const current = GC_FEEDS.map(
+    (d, i) =>
+      `<path class="live" d="${d}"/><path class="cur" pathLength="100" style="--d:-${(((i * 8) % 21) / 21 * run).toFixed(2)}s" d="${d}"/>`,
+  ).join('')
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<style>
+.tr{fill:none;stroke:#7d8794;stroke-opacity:.2;stroke-width:1.2;stroke-linejoin:round}
+.pad{fill:none;stroke:#7d8794;stroke-opacity:.28;stroke-width:1.2}
+.feed{fill:none;stroke:#7d8794;stroke-opacity:.4;stroke-width:1.4;stroke-linejoin:round}
+.pin{fill:#98a1ac}
+.body{fill:#5b636e;stroke:#454c56;stroke-width:1.2}
+.die{fill:#6e7884}
+.live{fill:none;stroke:${ink};stroke-opacity:.3;stroke-width:1.6;stroke-linejoin:round}
+.cur{fill:none;stroke:${ink};stroke-width:2.8;stroke-linecap:round;stroke-linejoin:round;stroke-dasharray:10 110;stroke-dashoffset:10;animation:cur ${run}s linear infinite}
+.core{fill:${ink};animation:core ${run / 2}s ease-in-out infinite alternate}
+@keyframes cur{to{stroke-dashoffset:-110}}
+@keyframes core{from{fill-opacity:.3}to{fill-opacity:.95}}
+${ALERT_EDGE_CSS}
+${fadeFor(mode)}
+${PHASE_CSS}
+</style>
+<defs>
+<linearGradient id="gcg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#f7f8f9"/><stop offset="1" stop-color="#eaecef"/></linearGradient>
+<radialGradient id="gch" cx=".5" cy=".5" r=".5"><stop offset="0" stop-color="${ink}" stop-opacity=".28"/><stop offset="1" stop-color="${ink}" stop-opacity="0"/></radialGradient>
+${paperFlash('gcr')}
+</defs>
+<rect width="1600" height="1000" fill="url(#gcg)"/>
+${GC_STILL}
+${
+  mode === 'rest'
+    ? ''
+    : `<g class="all">
+<circle cx="${GC_X}" cy="${GC_Y}" r="120" fill="url(#gch)"/>
+${current}
+<rect class="core" x="${GC_X - 22}" y="${GC_Y - 22}" width="44" height="44" rx="3"/>
+${flash}
+</g>`
+}
+</svg>`
+}
+// Gray chip rests on its board and chip, with no current.
+const REST_GRAY_CHIP = grayChipScene('rest', 'think')
+
 // After the fade-out: the dark ground alone, so a redraw has nothing to flash.
 const REST = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice"><rect width="1600" height="1000" fill="#03061a"/></svg>'
 // The named backgrounds. To add one: write a function drawing it for each mode, add its
@@ -1361,6 +1542,7 @@ type SceneName =
   | 'heartline'
   | 'cream-heartline'
   | 'dna-helix'
+  | 'gray-chip'
 const SCENE_NAMES: readonly SceneName[] = [
   'spotlight',
   'circuit',
@@ -1374,6 +1556,7 @@ const SCENE_NAMES: readonly SceneName[] = [
   'heartline',
   'cream-heartline',
   'dna-helix',
+  'gray-chip',
 ]
 // Whether a scene is dark (neon on black), light (ink on cream paper), or follows the app's
 // own setting (auto: spotlight, like no background). The app, the band and the dashboard
@@ -1395,6 +1578,7 @@ const SCENE_LOOK: Record<SceneName, SceneLook> = {
   heartline: 'light',
   'cream-heartline': 'light',
   'dna-helix': 'light',
+  'gray-chip': 'light',
 }
 // The scene a fresh install starts with: fast and smooth on any screen.
 const DEFAULT_SCENE: SceneName = 'horizon'
@@ -1454,6 +1638,7 @@ const SCENES: Record<SceneName, SceneFrames> = {
   heartline: drawAll(heartlineScene, REST_HEART),
   'cream-heartline': drawAll(creamHeartScene, REST_CREAM_HEART),
   'dna-helix': drawAll(dnaHelixScene, REST_DNA_HELIX),
+  'gray-chip': drawAll(grayChipScene, REST_GRAY_CHIP),
 }
 // The idle scene starts bright and fades to nothing (forwards), then simply stays up,
 // faded, until the next job: see settleLater. The app first shows a new frame as a still
@@ -1471,7 +1656,14 @@ const resolvedLook = (name: SceneName, own: Look): Look => {
 }
 const lookFor = (name: SceneName, own: Look): ThemeSetArgs =>
   resolvedLook(name, own) === 'light'
-    ? { colors: paperTheme, backdrop: { scene: name, glass: { blur: 3, tint: PAPER, opacity: 0.35 } } }
+    ? {
+        colors: name === 'gray-chip' ? grayTheme : paperTheme,
+        // Gray chip keeps its own gray and its fine traces sharp: no cream tint, no blur.
+        backdrop: {
+          scene: name,
+          glass: name === 'gray-chip' ? { blur: 0, tint: GC_GROUND, opacity: 0.35 } : { blur: 3, tint: PAPER, opacity: 0.35 },
+        },
+      }
     : {
         colors: theme,
         backdrop: { scene: name, glass: { blur: name === 'horizon' ? 0 : 3, tint: '#03061a', opacity: 0.25 } },
@@ -1565,7 +1757,10 @@ const checkAppLook = async ($: Engine) => {
   }
 }
 const paintFor = async ($: Engine) => {
-  const p = PALETTES[await lookNow($)]
+  const light = PALETTES.light
+  // Gray chip: the light palette on gray instead of cream.
+  const isGray = (await read($, isBackgroundOn)) && (await read($, currentScene)) === 'gray-chip'
+  const p = isGray ? { ...light, fill: '#f4f5f7', halo: GC_GROUND } : PALETTES[await lookNow($)]
   BAND_FILL = p.fill
   CYAN = p.cyan
   GREEN = p.green
@@ -2723,6 +2918,7 @@ const diagnose = async ($: Engine): Promise<string> => {
     `readout: ${JSON.stringify(r)}`,
     `colors problems: ${problems.filter(p => p.startsWith("Desktop won't paint")).length}`,
     `paper colors problems: ${paperProblems.filter(p => p.startsWith("Desktop won't paint")).length}`,
+    `gray colors problems: ${grayProblems.filter(p => p.startsWith("Desktop won't paint")).length}`,
     `renders seen: ${JSON.stringify(seen)}`,
     `start: ${startLog.join('; ')}`,
   ]
@@ -4325,6 +4521,8 @@ export const register: Register = on => {
             ? 'Warm ivory paper with a heart monitor trace in fine gold and a bright stretch sweeping along it'
             : name === 'dna-helix'
             ? 'Warm ivory paper with a double helix of beads slowly turning at the left of the chat'
+            : name === 'gray-chip'
+            ? 'A soft gray circuit board with a processor chip at the left of the chat and current running into it'
             :'A grid floor rolling toward a glowing horizon under stars'
     const alt =
       mode === 'alert'
