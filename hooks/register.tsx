@@ -1198,6 +1198,152 @@ ${flash}
 // Heartline rests on its bare backdrop, without the line.
 const REST_HEART = heartlineScene('rest', 'think')
 
+// Scene "cream heartline": heartline's trace on digital cream's paper. Warm ivory deepening
+// to cream toward the lower right, a soft white floor under the seam, and the whole trace
+// drawn in fine gold. Working: the trace fades in and a bright stretch in the activity
+// colour sweeps along it from left to right. Idle: the trace fades out and the paper rests
+// bare. Alert: the gold turns rose, the paper warms and the heart races.
+const creamHeartScene = (mode: Mode, act: Activity) => {
+  const busy = mode !== 'idle'
+  const red = mode === 'alert'
+  const gold = red ? '#c0563f' : '#c99a2e'
+  const hair = red ? '#d98a78' : '#d8b45c'
+  const line = red ? '#c0392b' : ACTIVITY_INK[act]
+  const ground = red ? '#fbeee8' : '#fbf6ea'
+  const deep = red ? '#f3d9cf' : '#f1e5c9'
+  const flash = red ? '<rect class="flash" width="1600" height="1000" fill="url(#chr)"/>' : ''
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<style>
+.seam{fill:none;stroke:${hair};stroke-opacity:.5;stroke-width:1}
+.gold{fill:none;stroke:${gold};stroke-opacity:.6;stroke-width:1.8;stroke-linejoin:miter}
+.sweep{fill:none;stroke:${line};stroke-opacity:.85;stroke-width:2.6;stroke-linejoin:round;stroke-linecap:round;stroke-dasharray:180 1200;stroke-dashoffset:180;${busy ? `animation:sweep ${red ? 1.6 : 3.2}s linear infinite` : 'opacity:0'}}
+@keyframes sweep{to{stroke-dashoffset:-1020}}
+${ALERT_EDGE_CSS}
+${fadeFor(mode)}
+${PHASE_CSS}
+</style>
+<defs>
+<linearGradient id="chg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${ground}"/><stop offset="1" stop-color="${deep}"/></linearGradient>
+<linearGradient id="chf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffffff" stop-opacity=".7"/><stop offset="1" stop-color="#ffffff" stop-opacity="0"/></linearGradient>
+<linearGradient id="chs" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${deep}" stop-opacity="0"/><stop offset="1" stop-color="${deep}" stop-opacity=".9"/></linearGradient>
+${paperFlash('chr')}
+</defs>
+<rect width="1600" height="1000" fill="url(#chg)"/>
+<rect y="${ST_SEAM - 160}" width="1600" height="160" fill="url(#chs)"/>
+<rect y="${ST_SEAM}" width="1600" height="${1000 - ST_SEAM}" fill="url(#chf)"/>
+<line class="seam" x1="0" y1="${ST_SEAM + 14}" x2="1600" y2="${ST_SEAM + 14}"/>
+<line class="seam" x1="0" y1="${ST_SEAM + 34}" x2="1600" y2="${ST_SEAM + 34}"/>
+${
+  mode === 'rest'
+    ? ''
+    : `<g class="all">
+<path class="gold" d="${ST_TRACE}"/>
+<path class="sweep" pathLength="1000" d="${ST_TRACE}"/>
+${flash}
+</g>`
+}
+</svg>`
+}
+// Cream heartline rests on its bare paper, without the trace.
+const REST_CREAM_HEART = creamHeartScene('rest', 'think')
+
+// Scene "dna helix": digital cream's paper with two double helixes standing upright, one at
+// each side of the chat and clear of its words, slowly turning. One strand is in the
+// thinking colour, whatever Claude is doing, and the other is black always, with fine
+// lilac rungs between them; the beads
+// grow and fade as they come to the front or go to the back. A helix is not the same width
+// all the way: it swells and narrows along its length, and tapers to a point at both ends.
+// Idle: the helixes fade out and the paper rests bare. Alert: they turn red and spin faster.
+//
+// Nothing slides: every bead stays in its own row and moves by itself. A row is two beads
+// and the rung between them, drawn around its own middle. Each bead rides from side to
+// side, as far as the row's own reach (--r), and a quarter turn out of step it swells and
+// fades, as a bead on a turning helix comes to the front and goes to the back. Each row is
+// a little later than the one above it (--c, in turns), which is what makes the rows read
+// as one turning helix.
+//
+// The sheet spans the whole window, under the session list at the left and the dashboard at
+// the right, so the chat is left of the sheet's middle while the dashboard is open:
+// DH_LEFT is outside the chat's column then, at its wide setting too (the wide column runs
+// from about 411 to 991 on the sheet, the narrow one from 490 to 858). One helix only, at
+// the left of the chat.
+const DH_LEFT = 345
+const DH_TURN = 240
+const DH_TOP = 190
+const DH_ROWS = 24
+const DH_STEP = 27
+// How far a row's beads swing from the middle: wide and narrow in turns, to a point at the ends.
+const dhReach = (row: number) => {
+  const along = row / (DH_ROWS - 1)
+  const taper = Math.sin(along * Math.PI) ** 0.6
+  const swell = 0.62 + 0.38 * Math.sin(along * Math.PI * 5 - 0.6)
+  return 6 + 38 * taper * swell
+}
+const dhHelix = (x: number, lead: number) =>
+  Array.from({ length: DH_ROWS }, (_, row) => {
+    const y = DH_TOP + row * DH_STEP
+    const reach = dhReach(row)
+    const late = (((row * DH_STEP) / DH_TURN + lead) % 1).toFixed(3)
+    const bead = (4.5 + reach / 11).toFixed(1)
+    return `<g transform="translate(${x} ${y})" style="--c:-${late};--r:${reach.toFixed(1)}"><line class="rung" x1="-${reach.toFixed(1)}" y1="0" x2="${reach.toFixed(1)}" y2="0"/><g class="ra"><circle class="a" r="${bead}"/></g><g class="rb"><circle class="b" r="${bead}"/></g></g>`
+  }).join('')
+const DH_COLUMNS = dhHelix(DH_LEFT, 0)
+
+const dnaHelixScene = (mode: Mode) => {
+  const red = mode === 'alert'
+  // One strand is in the thinking colour, whatever Claude is doing, and red on an alert.
+  // The other is black always, alert or not.
+  const one = red ? '#c0392b' : ACTIVITY_INK.think
+  const two = '#1a1a1a'
+  const hair = red ? '#d98a78' : '#a78bfa'
+  const ground = red ? '#fbeee8' : '#fbf6ea'
+  const deep = red ? '#f3d9cf' : '#f1e5c9'
+  // One full turn, in seconds; each animation runs half a turn and back.
+  const turn = red ? 2 : 4
+  // The beads keep turning while the helix fades out: stopped, they would all drop to the
+  // middle line.
+  const move = (name: string) => `animation:${name} ${turn / 2}s ease-in-out infinite alternate`
+  const flash = red ? '<rect class="flash" width="1600" height="1000" fill="url(#dhr)"/>' : ''
+
+  return `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice">
+<style>
+.a{fill:${one}}
+.b{fill:${two}}
+.rung{stroke:${hair};stroke-opacity:.5;stroke-width:1.4;${move('rung')}}
+.ra{${move('up')}}
+.rb{${move('down')}}
+.a{${move('near')}}
+.b{${move('far')}}
+.rung,.ra,.rb{--d:calc(var(--c) * ${turn}s)}
+.a,.b{--d:calc(var(--c) * ${turn}s - ${turn / 4}s)}
+@keyframes up{from{transform:translateX(calc(var(--r) * -1px))}to{transform:translateX(calc(var(--r) * 1px))}}
+@keyframes down{from{transform:translateX(calc(var(--r) * 1px))}to{transform:translateX(calc(var(--r) * -1px))}}
+@keyframes rung{from{transform:scaleX(-1)}to{transform:scaleX(1)}}
+@keyframes near{from{transform:scale(.5);fill-opacity:.4}to{transform:scale(1.3);fill-opacity:1}}
+@keyframes far{from{transform:scale(1.3);fill-opacity:1}to{transform:scale(.5);fill-opacity:.4}}
+${ALERT_EDGE_CSS}
+${fadeFor(mode)}
+${PHASE_CSS}
+</style>
+<defs>
+<linearGradient id="dhg" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="${ground}"/><stop offset="1" stop-color="${deep}"/></linearGradient>
+${paperFlash('dhr')}
+</defs>
+<rect width="1600" height="1000" fill="url(#dhg)"/>
+${
+  mode === 'rest'
+    ? ''
+    : `<g class="all">
+${DH_COLUMNS}
+${flash}
+</g>`
+}
+</svg>`
+}
+// Dna helix rests on its bare paper, without the helix.
+const REST_DNA_HELIX = dnaHelixScene('rest')
+
 // After the fade-out: the dark ground alone, so a redraw has nothing to flash.
 const REST = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1000" preserveAspectRatio="xMidYMid slice"><rect width="1600" height="1000" fill="#03061a"/></svg>'
 // The named backgrounds. To add one: write a function drawing it for each mode, add its
@@ -1213,6 +1359,8 @@ type SceneName =
   | 'halftone-tide'
   | 'digital-cream'
   | 'heartline'
+  | 'cream-heartline'
+  | 'dna-helix'
 const SCENE_NAMES: readonly SceneName[] = [
   'spotlight',
   'circuit',
@@ -1224,6 +1372,8 @@ const SCENE_NAMES: readonly SceneName[] = [
   'halftone-tide',
   'digital-cream',
   'heartline',
+  'cream-heartline',
+  'dna-helix',
 ]
 // Whether a scene is dark (neon on black), light (ink on cream paper), or follows the app's
 // own setting (auto: spotlight, like no background). The app, the band and the dashboard
@@ -1243,6 +1393,8 @@ const SCENE_LOOK: Record<SceneName, SceneLook> = {
   'halftone-tide': 'light',
   'digital-cream': 'light',
   heartline: 'light',
+  'cream-heartline': 'light',
+  'dna-helix': 'light',
 }
 // The scene a fresh install starts with: fast and smooth on any screen.
 const DEFAULT_SCENE: SceneName = 'horizon'
@@ -1300,6 +1452,8 @@ const SCENES: Record<SceneName, SceneFrames> = {
   'halftone-tide': drawAll(halftoneScene, REST_PAPER),
   'digital-cream': drawAll(creamScene, REST_PAPER),
   heartline: drawAll(heartlineScene, REST_HEART),
+  'cream-heartline': drawAll(creamHeartScene, REST_CREAM_HEART),
+  'dna-helix': drawAll(dnaHelixScene, REST_DNA_HELIX),
 }
 // The idle scene starts bright and fades to nothing (forwards), then simply stays up,
 // faded, until the next job: see settleLater. The app first shows a new frame as a still
@@ -2608,7 +2762,35 @@ const applyTheme = async ($: Engine) => {
   const own: Look = (await read($, appLook)) === 'light' ? 'light' : 'dark'
   const set = await $.theme.set(isOn ? lookFor(await savedScene($), own) : PLAIN[own])
   lastSet = set
+  if (set.isDrawn) {
+    themeRetry?.cancel()
+    themeRetry = undefined
+    themeTries = 0
+  }
   return set
+}
+
+// At session.start the desktop window is often not attached yet, and theme.set answers
+// "not drawn". The theme is then set again after each of these waits until it is drawn,
+// and once more when a turn starts.
+const THEME_RETRY_MS = [1000, 2000, 4000, 8000, 15000, 30000, 60000]
+let themeRetry: Timer | undefined
+let themeTries = 0
+const isThemeDrawn = () =>
+  typeof lastSet === 'object' && lastSet !== null && (lastSet as { isDrawn?: unknown }).isDrawn === true
+const retryTheme = ($: Engine) => {
+  themeRetry?.cancel()
+  themeRetry = undefined
+  const wait = THEME_RETRY_MS[themeTries]
+  if (wait === undefined) return
+  themeTries += 1
+  themeRetry = $.clock.after(wait, () => {
+    void applyTheme($)
+      .then(set => {
+        if (!set.isDrawn) retryTheme($)
+      })
+      .catch(() => retryTheme($))
+  })
 }
 
 // The HUD itself (colours, band) is always on; the moving background, its scene and
@@ -3842,6 +4024,8 @@ export const register: Register = on => {
     await attempt('theme.set', async () => {
       const set = await applyTheme($)
       if (!set.isDrawn) {
+        themeTries = 0
+        retryTheme($)
         throw new Error(`not drawn: ${set.reason}`)
       }
     })
@@ -3940,6 +4124,10 @@ export const register: Register = on => {
       tick?.cancel()
       tick = $.clock.every(1000, () => void refresh($))
       void refresh($)
+      // The theme was not drawn at session.start and the waits ran out: try with the turn.
+      if (!isThemeDrawn() && themeRetry === undefined) {
+        void applyTheme($).catch(() => undefined)
+      }
     } else {
       await agentStarted($, e.agentId)
     }
@@ -4133,6 +4321,10 @@ export const register: Register = on => {
             ? 'Soft cream ribbons edged with fine gold lines drifting across warm ivory'
             : name === 'heartline'
             ? 'A warm studio backdrop with a heart monitor trace sweeping along where the wall meets the floor'
+            : name === 'cream-heartline'
+            ? 'Warm ivory paper with a heart monitor trace in fine gold and a bright stretch sweeping along it'
+            : name === 'dna-helix'
+            ? 'Warm ivory paper with a double helix of beads slowly turning at the left of the chat'
             :'A grid floor rolling toward a glowing horizon under stars'
     const alt =
       mode === 'alert'

@@ -174,7 +174,7 @@ test('the scene list offers every background and switches to the one picked', as
   const scene = await ui.find({ type: 'Select', key: 'scene' })
   const options = scene?.props.options as { value: string; label: string }[] | undefined
   expect(options?.map(o => o.value)).toEqual([
-    'none', 'spotlight', 'circuit', 'horizon', 'data-room', 'code-rain', 'signal', 'ink-plotter', 'halftone-tide', 'digital-cream', 'heartline',
+    'none', 'spotlight', 'circuit', 'horizon', 'data-room', 'code-rain', 'signal', 'ink-plotter', 'halftone-tide', 'digital-cream', 'heartline', 'cream-heartline', 'dna-helix',
   ])
   // Each entry is marked ☀ light, ☾ dark or ◐ following the app (None and spotlight).
   expect(options?.find(o => o.value === 'ink-plotter')?.label).toBe('ink plotter ☀')
